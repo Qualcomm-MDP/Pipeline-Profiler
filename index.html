@@ -1,0 +1,1596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pipeline Profiler — Static Analysis</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js"></script>
+<style>
+*,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* ── Dark theme (default) ─────────────────────────────── */
+:root {
+  --bg:       #060e1c;
+  --surface:  #0b1a30;
+  --surface2: #102240;
+  --border:   #1b3558;
+  --text:     #d4e4f7;
+  --muted:    #5d84b0;
+  --accent:   #3b82f6;
+  --success:  #22d3a0;
+  --warning:  #fbbf24;
+  --danger:   #fb7185;
+  --radius:   8px;
+  --shadow:   0 2px 12px rgba(0,0,0,0.4);
+}
+
+/* ── Light theme ──────────────────────────────────────── */
+[data-theme="light"] {
+  --bg:       #eef4ff;
+  --surface:  #ffffff;
+  --surface2: #dce8fd;
+  --border:   #bdd5f5;
+  --text:     #0b1a30;
+  --muted:    #4a6fa8;
+  --accent:   #1d4ed8;
+  --success:  #059669;
+  --warning:  #d97706;
+  --danger:   #dc2626;
+  --shadow:   0 2px 12px rgba(30,80,160,0.1);
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  transition: background 0.2s, color 0.2s;
+}
+
+/* ── Header ──────────────────────────────────────────── */
+header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0 18px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  box-shadow: var(--shadow);
+  position: relative;
+  z-index: 10;
+}
+.header-logo { color: var(--accent); display: flex; align-items: center; }
+header h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+.header-badge {
+  background: rgba(59,130,246,0.15);
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 20px;
+  letter-spacing: 0.1em;
+  border: 1px solid rgba(59,130,246,0.25);
+}
+.header-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.header-hint  { font-size: 11px; color: var(--muted); }
+
+.theme-toggle {
+  width: 32px; height: 32px;
+  border-radius: 6px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+.theme-toggle:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ── Layout ──────────────────────────────────────────── */
+.layout { display: flex; flex: 1; overflow: hidden; }
+
+/* ── Sidebar ─────────────────────────────────────────── */
+.sidebar {
+  width: 290px;
+  flex-shrink: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sidebar-top { padding: 14px; border-bottom: 1px solid var(--border); }
+
+.dropzone {
+  border: 1.5px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 18px 14px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.dropzone:hover, .dropzone.drag-over {
+  border-color: var(--accent);
+  background: rgba(59,130,246,0.07);
+}
+.dropzone-icon {
+  color: var(--muted);
+  display: flex; justify-content: center;
+  margin-bottom: 8px;
+}
+.dropzone p { font-size: 11px; color: var(--muted); margin-bottom: 10px; line-height: 1.5; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: all 0.15s;
+  font-family: inherit;
+}
+.btn-accent { background: var(--accent); color: #fff; }
+.btn-accent:hover { filter: brightness(1.1); }
+.btn-ghost {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.btn-ghost:hover { color: var(--text); border-color: var(--muted); }
+
+.profile-list { flex: 1; overflow-y: auto; padding: 8px; }
+.profile-empty {
+  text-align: center;
+  padding: 32px 16px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.profile-empty-icon {
+  display: flex; justify-content: center;
+  margin-bottom: 10px;
+  color: var(--border);
+}
+
+.profile-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s;
+  border: 1px solid transparent;
+  margin-bottom: 3px;
+}
+.profile-item:hover { background: var(--surface2); }
+.profile-item.is-checked {
+  background: rgba(59,130,246,0.1);
+  border-color: rgba(59,130,246,0.3);
+}
+.profile-check {
+  width: 14px; height: 14px;
+  flex-shrink: 0;
+  margin-top: 3px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.profile-color-bar {
+  width: 3px;
+  border-radius: 2px;
+  align-self: stretch;
+  flex-shrink: 0;
+  min-height: 28px;
+}
+.profile-info { flex: 1; min-width: 0; }
+.profile-name {
+  font-size: 12px; font-weight: 600;
+  color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: block;
+}
+.profile-meta { font-size: 10px; color: var(--muted); display: block; margin-top: 2px; }
+.profile-status {
+  font-size: 9px; font-weight: 700;
+  padding: 2px 6px; border-radius: 20px; flex-shrink: 0;
+  display: flex; align-items: center; gap: 3px;
+}
+.st-ok  { background: rgba(34,211,160,0.12); color: var(--success); }
+.st-err { background: rgba(251,113,133,0.12); color: var(--danger); }
+.st-mix { background: rgba(251,191,36,0.12); color: var(--warning); }
+.profile-remove {
+  background: none; border: none;
+  color: var(--muted); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; opacity: 0;
+  transition: opacity 0.15s;
+  padding: 2px;
+  border-radius: 4px;
+}
+.profile-item:hover .profile-remove { opacity: 1; }
+.profile-remove:hover { color: var(--danger); background: rgba(251,113,133,0.1); }
+
+.profile-rename {
+  background: none; border: none;
+  color: var(--muted); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; opacity: 0;
+  transition: opacity 0.15s;
+  padding: 2px;
+  border-radius: 4px;
+}
+.profile-item:hover .profile-rename { opacity: 1; }
+.profile-rename:hover { color: var(--accent); background: rgba(59,130,246,0.1); }
+
+.profile-name-input {
+  font-size: 12px; font-weight: 600;
+  color: var(--text);
+  background: var(--surface2);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 1px 5px;
+  outline: none;
+  width: 100%;
+  font-family: inherit;
+}
+
+.sidebar-footer {
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.sidebar-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Toast ───────────────────────────────────────────── */
+.toast {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%) translateY(0);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  z-index: 9999;
+  opacity: 1;
+  transition: opacity 0.4s, transform 0.4s;
+  pointer-events: none;
+}
+.toast.hide {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+}
+
+/* ── Main ────────────────────────────────────────────── */
+.main {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 24px;
+  background: var(--bg);
+}
+
+/* ── Welcome ─────────────────────────────────────────── */
+.welcome {
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  height: 100%; text-align: center; gap: 12px;
+}
+.welcome-icon { color: var(--border); display: flex; }
+.welcome h2 { font-size: 20px; font-weight: 700; color: var(--text); }
+.welcome p { font-size: 12px; color: var(--muted); max-width: 340px; line-height: 1.7; }
+.welcome-steps {
+  display: flex; gap: 24px; margin-top: 8px;
+}
+.welcome-step {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--muted); max-width: 110px; text-align: center;
+}
+.welcome-step-icon {
+  width: 36px; height: 36px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--accent);
+}
+
+/* ── Stat cards ──────────────────────────────────────── */
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px; margin-bottom: 20px;
+}
+.stat-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.stat-label {
+  font-size: 9px; font-weight: 800;
+  color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.09em; margin-bottom: 7px;
+  display: flex; align-items: center; gap: 5px;
+}
+.stat-label svg { color: var(--accent); }
+.stat-value { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.stat-value.sm { font-size: 14px; word-break: break-word; }
+.stat-sub { font-size: 10px; color: var(--muted); margin-top: 3px; }
+
+/* ── Section headers ─────────────────────────────────── */
+.section-header {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 12px; margin-top: 6px;
+}
+.section-header h2 {
+  font-size: 9px; font-weight: 800;
+  color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.12em; white-space: nowrap;
+}
+.section-header .rule { flex: 1; height: 1px; background: var(--border); }
+
+/* ── System info ─────────────────────────────────────── */
+.sys-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px; margin-bottom: 20px;
+}
+.sys-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.sys-card-icon {
+  width: 30px; height: 30px;
+  border-radius: 7px;
+  background: rgba(59,130,246,0.1);
+  border: 1px solid rgba(59,130,246,0.2);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.sys-card-body { flex: 1; min-width: 0; }
+.sys-label { font-size: 9px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 3px; }
+.sys-val { font-size: 12px; font-weight: 500; color: var(--text); word-break: break-word; }
+.sys-sub { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+/* ── Chart containers ────────────────────────────────── */
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px; margin-bottom: 20px;
+}
+.chart-card, .chart-full {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 15px;
+}
+.chart-full { margin-bottom: 16px; }
+.chart-title {
+  font-size: 9px; font-weight: 800;
+  color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.09em; margin-bottom: 14px;
+}
+.chart-wrap { position: relative; }
+
+/* ── Table ───────────────────────────────────────────── */
+.table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden; overflow-x: auto;
+  margin-bottom: 20px;
+}
+table { width: 100%; border-collapse: collapse; min-width: 540px; }
+th {
+  background: var(--surface2);
+  padding: 7px 12px;
+  text-align: left;
+  font-size: 9px; font-weight: 800;
+  color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.08em; white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+td {
+  padding: 8px 12px; font-size: 12px;
+  border-bottom: 1px solid rgba(27,53,88,0.4);
+  vertical-align: middle;
+}
+[data-theme="light"] td { border-bottom-color: rgba(189,213,245,0.6); }
+tr:last-child td { border-bottom: none; }
+tr:hover td { background: rgba(59,130,246,0.04); }
+.td-name { font-weight: 600; color: var(--text); }
+.td-num  { color: var(--muted); font-variant-numeric: tabular-nums; }
+.td-hi   { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* ── Inline bar ──────────────────────────────────────── */
+.inbar { display: flex; align-items: center; gap: 5px; }
+.inbar-fill { height: 4px; border-radius: 2px; flex-shrink: 0; }
+
+/* ── Status chips ────────────────────────────────────── */
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 20px;
+  font-size: 10px; font-weight: 700;
+}
+.chip-ok  { background: rgba(34,211,160,0.12); color: var(--success); }
+.chip-err { background: rgba(251,113,133,0.12); color: var(--danger); }
+
+/* ── Comparison ──────────────────────────────────────── */
+.compare-tags { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+.compare-tag {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 20px; padding: 5px 12px; font-size: 11px;
+}
+.compare-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+/* ── Insights ────────────────────────────────────────── */
+.insights-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px 14px;
+  margin-bottom: 20px;
+}
+.insight-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid rgba(27,53,88,0.4);
+  font-size: 11px;
+}
+[data-theme="light"] .insight-row { border-bottom-color: rgba(189,213,245,0.6); }
+.insight-row:last-child { border-bottom: none; }
+.insight-icon { color: var(--muted); display: flex; flex-shrink: 0; }
+.insight-text { flex: 1; color: var(--text); }
+.insight-text strong { color: var(--accent); }
+.insight-text em { color: var(--muted); font-style: normal; }
+.delta-pos { color: var(--success); font-weight: 700; font-size: 11px; white-space: nowrap; }
+.delta-neg { color: var(--danger);  font-weight: 700; font-size: 11px; white-space: nowrap; }
+
+/* ── Comparison table highlights ─────────────────────── */
+.cmp-best   { color: var(--success) !important; font-weight: 600; }
+.cmp-worst  { color: var(--danger)  !important; }
+.cmp-missing { opacity: 0.35; }
+
+/* ── Scrollbar ───────────────────────────────────────── */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-logo">
+    <i data-lucide="activity" style="width:20px;height:20px"></i>
+  </div>
+  <h1>Pipeline Profiler</h1>
+  <span class="header-badge">STATIC ANALYSIS</span>
+  <div class="header-right">
+    <span class="header-hint" id="headerHint">Open JSON profile files to begin</span>
+    <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" title="Toggle theme">
+      <i data-lucide="sun" style="width:15px;height:15px"></i>
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- ── Sidebar ── -->
+  <aside class="sidebar">
+    <div class="sidebar-top">
+      <div class="dropzone" id="dropzone">
+        <div class="dropzone-icon">
+          <i data-lucide="folder-open" style="width:28px;height:28px"></i>
+        </div>
+        <p>Drop JSON profile files here<br>or click to browse</p>
+        <button class="btn btn-accent"
+          onclick="event.stopPropagation(); document.getElementById('fileInput').click()">
+          <i data-lucide="upload" style="width:12px;height:12px"></i>
+          Browse files
+        </button>
+        <input type="file" id="fileInput" multiple accept=".json" style="display:none">
+      </div>
+    </div>
+
+    <div class="profile-list" id="profileList">
+      <div class="profile-empty">
+        <div class="profile-empty-icon">
+          <i data-lucide="inbox" style="width:32px;height:32px"></i>
+        </div>
+        No profiles loaded.<br>Drop some JSON files to get started.
+      </div>
+    </div>
+
+    <div class="sidebar-footer" id="sidebarFooter" style="display:none">
+      <div class="sidebar-footer-row">
+        <span id="selectionHint" style="flex:1;font-size:10px;color:var(--muted)"></span>
+        <button class="btn btn-ghost" id="selAllBtn" style="padding:3px 9px;font-size:10px" onclick="toggleSelectAll()">
+          Select all
+        </button>
+      </div>
+      <div class="sidebar-footer-row">
+        <button class="btn btn-accent" style="padding:4px 10px;font-size:10px;flex:1" onclick="shareUrl()">
+          <i data-lucide="share-2" style="width:11px;height:11px"></i>
+          Copy share link
+        </button>
+        <button class="btn btn-ghost" style="padding:4px 10px;font-size:10px" onclick="clearAll()">
+          Clear all
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ── Main ── -->
+  <main class="main" id="main">
+    <div class="welcome">
+      <div class="welcome-icon">
+        <i data-lucide="bar-chart-2" style="width:52px;height:52px"></i>
+      </div>
+      <h2>Pipeline Static Analysis</h2>
+      <p>Load one or more JSON pipeline profile files to visualize stage timings, memory usage, and compare runs side-by-side.</p>
+      <div class="welcome-steps">
+        <div class="welcome-step">
+          <div class="welcome-step-icon"><i data-lucide="upload" style="width:16px;height:16px"></i></div>
+          Load JSON profiles
+        </div>
+        <div class="welcome-step">
+          <div class="welcome-step-icon"><i data-lucide="mouse-pointer-click" style="width:16px;height:16px"></i></div>
+          Select one to inspect
+        </div>
+        <div class="welcome-step">
+          <div class="welcome-step-icon"><i data-lucide="git-compare" style="width:16px;height:16px"></i></div>
+          Select multiple to compare
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════
+//  Constants
+// ════════════════════════════════════════════════════════
+const COLORS = [
+  { s: '#3b82f6', a: 'rgba(59,130,246,0.72)'  },
+  { s: '#f59e0b', a: 'rgba(245,158,11,0.72)'  },
+  { s: '#22d3a0', a: 'rgba(34,211,160,0.72)'  },
+  { s: '#fb7185', a: 'rgba(251,113,133,0.72)' },
+  { s: '#a78bfa', a: 'rgba(167,139,250,0.72)' },
+  { s: '#38bdf8', a: 'rgba(56,189,248,0.72)'  },
+  { s: '#fb923c', a: 'rgba(251,146,60,0.72)'  },
+  { s: '#e879f9', a: 'rgba(232,121,249,0.72)' },
+];
+
+// ════════════════════════════════════════════════════════
+//  State
+// ════════════════════════════════════════════════════════
+const profiles  = [];
+const selected  = new Set(); // indices of selected profiles — source of truth
+const chartReg  = {};
+
+// ════════════════════════════════════════════════════════
+//  Theme
+// ════════════════════════════════════════════════════════
+function initTheme() {
+  const saved = localStorage.getItem('profiler-theme');
+  if (saved === 'light') document.documentElement.dataset.theme = 'light';
+  syncThemeButton();
+}
+
+function toggleTheme() {
+  const isLight = document.documentElement.dataset.theme === 'light';
+  if (isLight) {
+    delete document.documentElement.dataset.theme;
+    localStorage.setItem('profiler-theme', 'dark');
+  } else {
+    document.documentElement.dataset.theme = 'light';
+    localStorage.setItem('profiler-theme', 'light');
+  }
+  syncThemeButton();
+  renderMain();
+}
+
+function syncThemeButton() {
+  const btn = document.getElementById('themeToggle');
+  if (!btn) return;
+  const isLight = document.documentElement.dataset.theme === 'light';
+  btn.innerHTML = `<i data-lucide="${isLight ? 'moon' : 'sun'}" style="width:15px;height:15px"></i>`;
+  if (window.lucide) lucide.createIcons({ nodes: [btn] });
+}
+
+// ════════════════════════════════════════════════════════
+//  Utilities
+// ════════════════════════════════════════════════════════
+function fmtTime(s) {
+  if (s == null || s === '') return '—';
+  s = +s;
+  if (s >= 3600) return `${(s/3600).toFixed(2)}h`;
+  if (s >= 60)   return `${Math.floor(s/60)}m ${(s%60).toFixed(1)}s`;
+  if (s >= 1)    return `${s.toFixed(3)}s`;
+  return `${(s*1000).toFixed(1)}ms`;
+}
+
+function fmtMem(mb) {
+  if (mb == null) return '—';
+  mb = +mb;
+  if (isNaN(mb)) return '—';
+  if (mb >= 1024) return `${(mb/1024).toFixed(2)} GB`;
+  return `${mb.toFixed(1)} MB`;
+}
+
+function fmtDate(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleString(undefined, { dateStyle:'medium', timeStyle:'short' }); }
+  catch { return String(iso); }
+}
+
+function shortName(filename) {
+  return filename.replace(/\.json$/i, '');
+}
+
+function pipelineStatus(stages) {
+  if (!stages?.length) return 'unknown';
+  const errs = stages.filter(s => s.status && s.status !== 'ok');
+  if (!errs.length) return 'ok';
+  if (errs.length === stages.length) return 'error';
+  return 'mixed';
+}
+
+function cpuEff(wall, cpu) {
+  if (!wall || !cpu) return '—';
+  return `${((cpu/wall)*100).toFixed(0)}%`;
+}
+
+function icon(name, size = 14) {
+  return `<i data-lucide="${name}" style="width:${size}px;height:${size}px;display:inline-block;vertical-align:middle;flex-shrink:0"></i>`;
+}
+
+function refreshIcons() {
+  if (window.lucide) lucide.createIcons();
+}
+
+// ════════════════════════════════════════════════════════
+//  Chart helpers
+// ════════════════════════════════════════════════════════
+function destroyChart(id) {
+  if (chartReg[id]) { chartReg[id].destroy(); delete chartReg[id]; }
+}
+
+function mkChart(id, config) {
+  destroyChart(id);
+  const el = document.getElementById(id);
+  if (!el) return null;
+  chartReg[id] = new Chart(el.getContext('2d'), config);
+  return chartReg[id];
+}
+
+function cc() {
+  const L = document.documentElement.dataset.theme === 'light';
+  return {
+    tick:    { color: L ? '#3d6494' : '#5d84b0', font: { size: 10 } },
+    grid:    { color: L ? 'rgba(100,150,220,0.2)' : 'rgba(27,53,88,0.55)' },
+    tooltip: {
+      backgroundColor: L ? '#ffffff' : '#0b1a30',
+      borderColor:     L ? '#bdd5f5' : '#1b3558',
+      borderWidth: 1,
+      titleColor: L ? '#0b1a30' : '#d4e4f7',
+      bodyColor:  L ? '#4a6fa8' : '#5d84b0',
+      padding: 10, cornerRadius: 6,
+    },
+    legend: {
+      labels: { color: L ? '#4a6fa8' : '#5d84b0', font: { size: 11 }, boxWidth: 12, padding: 14 }
+    }
+  };
+}
+
+function axisX(extra = {}) {
+  const c = cc();
+  return { ticks: c.tick, grid: { color: c.grid.color }, ...extra };
+}
+function axisY(extra = {}) {
+  const c = cc();
+  return { ticks: c.tick, grid: { color: c.grid.color }, ...extra };
+}
+function titleAxis(text) {
+  return { display: true, text, color: cc().tick.color, font: { size: 10 } };
+}
+
+// ════════════════════════════════════════════════════════
+//  File handling
+// ════════════════════════════════════════════════════════
+function initDropzone() {
+  const dz = document.getElementById('dropzone');
+  const fi = document.getElementById('fileInput');
+
+  dz.addEventListener('click', () => fi.click());
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.classList.remove('drag-over');
+    processFiles(e.dataTransfer.files);
+  });
+  fi.addEventListener('change', () => { processFiles(fi.files); fi.value = ''; });
+}
+
+function processFiles(fileList) {
+  Array.from(fileList).forEach(f => {
+    if (!f.name.toLowerCase().endsWith('.json')) return;
+    const reader = new FileReader();
+    reader.onload = evt => {
+      try {
+        const data = JSON.parse(evt.target.result);
+        profiles.push({ name: f.name, label: shortName(f.name), data });
+        selected.add(profiles.length - 1);
+        renderSidebar();
+        renderMain();
+      } catch {
+        alert(`Could not parse "${f.name}" as JSON.`);
+      }
+    };
+    reader.readAsText(f);
+  });
+}
+
+function removeProfile(idx, evt) {
+  evt.stopPropagation();
+  profiles.splice(idx, 1);
+  // Rebuild selected: drop removed index, shift everything above it down
+  const next = new Set();
+  selected.forEach(i => {
+    if (i < idx) next.add(i);
+    else if (i > idx) next.add(i - 1);
+  });
+  selected.clear();
+  next.forEach(i => selected.add(i));
+  renderSidebar();
+  renderMain();
+}
+
+function clearAll() {
+  profiles.length = 0;
+  selected.clear();
+  Object.keys(chartReg).forEach(id => { chartReg[id].destroy(); delete chartReg[id]; });
+  renderSidebar();
+  showWelcome();
+}
+
+// ════════════════════════════════════════════════════════
+//  Sidebar
+// ════════════════════════════════════════════════════════
+function getChecked() {
+  return Array.from(selected);
+}
+
+function toggleCheck(idx) {
+  if (selected.has(idx)) selected.delete(idx);
+  else selected.add(idx);
+  renderSidebar();
+  renderMain();
+}
+
+function onCheckChange(idx, checked) {
+  if (checked) selected.add(idx);
+  else selected.delete(idx);
+  renderSidebar();
+  renderMain();
+}
+
+function renderSidebar() {
+  const list   = document.getElementById('profileList');
+  const footer = document.getElementById('sidebarFooter');
+  const hint   = document.getElementById('selectionHint');
+  const hdrHint = document.getElementById('headerHint');
+
+  if (!profiles.length) {
+    list.innerHTML = `
+      <div class="profile-empty">
+        <div class="profile-empty-icon">
+          <i data-lucide="inbox" style="width:32px;height:32px"></i>
+        </div>
+        No profiles loaded.<br>Drop some JSON files to get started.
+      </div>`;
+    footer.style.display = 'none';
+    if (hdrHint) hdrHint.textContent = 'Open JSON profile files to begin';
+    refreshIcons();
+    return;
+  }
+
+  footer.style.display = 'flex';
+  list.innerHTML = profiles.map((p, i) => {
+    const d      = p.data;
+    const stages = d.stages || [];
+    const ss     = pipelineStatus(stages);
+    const stCls  = ss === 'ok' ? 'st-ok' : ss === 'error' ? 'st-err' : 'st-mix';
+    const stIcon = ss === 'ok' ? 'check-circle' : ss === 'error' ? 'x-circle' : 'alert-triangle';
+    const stLbl  = ss === 'ok' ? 'OK' : ss === 'error' ? 'ERR' : 'MIX';
+    const isCkd  = selected.has(i);
+    const color  = COLORS[i % COLORS.length].s;
+    const total  = d.total_wall_time_s != null ? fmtTime(d.total_wall_time_s) : '?';
+    const date   = d.started_at ? new Date(d.started_at).toLocaleDateString() : '—';
+
+    return `
+      <div class="profile-item ${isCkd ? 'is-checked' : ''}" id="pi${i}" onclick="toggleCheck(${i})">
+        <input type="checkbox" class="profile-check" data-idx="${i}" id="pc${i}"
+               ${isCkd ? 'checked' : ''}
+               onclick="event.stopPropagation()"
+               onchange="onCheckChange(${i}, this.checked)">
+        <div class="profile-color-bar" style="background:${color}"></div>
+        <div class="profile-info">
+          <span class="profile-name">${p.label}</span>
+          <span class="profile-meta">${d.pipeline || 'unknown pipeline'} &middot; ${total} &middot; ${date}</span>
+        </div>
+        <span class="profile-status ${stCls}">
+          <i data-lucide="${stIcon}" style="width:10px;height:10px"></i>${stLbl}
+        </span>
+        <button class="profile-rename" onclick="startRename(${i},event)" title="Rename">
+          <i data-lucide="pencil" style="width:12px;height:12px"></i>
+        </button>
+        <button class="profile-remove" onclick="removeProfile(${i},event)" title="Remove">
+          <i data-lucide="x" style="width:13px;height:13px"></i>
+        </button>
+      </div>`;
+  }).join('');
+
+  const n = selected.size;
+  hint.textContent = n === 0 ? 'Select a profile to analyse'
+                   : n === 1 ? '1 profile selected'
+                   : `${n} profiles — comparing`;
+  if (hdrHint) hdrHint.textContent = n >= 2 ? `Comparing ${n} profiles` : '';
+
+  syncSelAllBtn();
+  refreshIcons();
+}
+
+function startRename(idx, evt) {
+  evt.stopPropagation();
+  const nameEl = document.querySelector(`#pi${idx} .profile-name`);
+  if (!nameEl) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.value = profiles[idx].label;
+  input.className = 'profile-name-input';
+  input.onclick = e => e.stopPropagation();
+  input.onkeydown = e => {
+    if (e.key === 'Enter')  { input.blur(); }
+    if (e.key === 'Escape') { input.dataset.cancelled = '1'; input.blur(); }
+  };
+  input.onblur = () => {
+    const val = input.value.trim();
+    if (!input.dataset.cancelled && val) profiles[idx].label = val;
+    renderSidebar();
+    renderMain();
+  };
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+// ════════════════════════════════════════════════════════
+//  Main router
+// ════════════════════════════════════════════════════════
+function renderMain() {
+  const checked = getChecked();
+  if (!checked.length)         showWelcome();
+  else if (checked.length===1) renderSingle(profiles[checked[0]]);
+  else                         renderCompare(checked.map(i => profiles[i]));
+}
+
+function showWelcome() {
+  document.getElementById('main').innerHTML = `
+    <div class="welcome">
+      <div class="welcome-icon">
+        <i data-lucide="bar-chart-2" style="width:52px;height:52px"></i>
+      </div>
+      <h2>Pipeline Static Analysis</h2>
+      <p>Load one or more JSON pipeline profile files to visualize stage timings, memory usage, and compare runs side-by-side.</p>
+      <div class="welcome-steps">
+        <div class="welcome-step">
+          <div class="welcome-step-icon"><i data-lucide="upload" style="width:16px;height:16px"></i></div>
+          Load JSON profiles
+        </div>
+        <div class="welcome-step">
+          <div class="welcome-step-icon"><i data-lucide="mouse-pointer-click" style="width:16px;height:16px"></i></div>
+          Select one to inspect
+        </div>
+        <div class="welcome-step">
+          <div class="welcome-step-icon"><i data-lucide="git-compare" style="width:16px;height:16px"></i></div>
+          Select multiple to compare
+        </div>
+      </div>
+    </div>`;
+  refreshIcons();
+}
+
+// ════════════════════════════════════════════════════════
+//  Single-profile view
+// ════════════════════════════════════════════════════════
+function renderSingle(p) {
+  const d      = p.data;
+  const stages = d.stages || [];
+  const sys    = d.system || {};
+  const gpu    = sys.gpu;
+
+  let t = 0;
+  const timeline = stages.map(s => {
+    const start = t;
+    t += (s.wall_time_s || 0);
+    return { ...s, _start: start };
+  });
+
+  const ss = pipelineStatus(stages);
+  const statusHtml = ss === 'ok'
+    ? `<span style="color:var(--success);font-weight:700;display:inline-flex;align-items:center;gap:4px">
+        <i data-lucide="check-circle" style="width:12px;height:12px"></i>All stages OK</span>`
+    : ss === 'error'
+    ? `<span style="color:var(--danger);font-weight:700;display:inline-flex;align-items:center;gap:4px">
+        <i data-lucide="x-circle" style="width:12px;height:12px"></i>Stage errors detected</span>`
+    : `<span style="color:var(--warning);font-weight:700;display:inline-flex;align-items:center;gap:4px">
+        <i data-lucide="alert-triangle" style="width:12px;height:12px"></i>Mixed results</span>`;
+
+  const gpuSection = gpu?.available ? `
+    <div class="chart-card">
+      <div class="chart-title">GPU VRAM Delta per Stage</div>
+      <div class="chart-wrap" style="height:240px"><canvas id="ch-gpu"></canvas></div>
+    </div>` : '';
+
+  const tpStages = stages.filter(s => s.throughput && Object.keys(s.throughput).length > 0);
+  const tpSection = tpStages.length ? `
+    <div class="section-header"><h2>Throughput</h2><div class="rule"></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Stage</th><th>Metric</th><th>Value</th></tr></thead>
+        <tbody>${tpStages.flatMap(s =>
+          Object.entries(s.throughput).map(([k,v]) =>
+            `<tr><td class="td-name">${s.name}</td><td class="td-num">${k}</td><td class="td-hi">${v}</td></tr>`
+          )).join('')}
+        </tbody>
+      </table>
+    </div>` : '';
+
+  const gpuRow = gpu?.available
+    ? `<div class="sys-card">
+        <div class="sys-card-icon"><i data-lucide="zap" style="width:15px;height:15px"></i></div>
+        <div class="sys-card-body">
+          <div class="sys-label">GPU</div>
+          <div class="sys-val">${gpu.name || '—'}</div>
+          <div class="sys-sub">${fmtMem(gpu.total_vram_mb)} VRAM &times; ${gpu.count ?? 1}</div>
+        </div>
+      </div>`
+    : `<div class="sys-card">
+        <div class="sys-card-icon"><i data-lucide="zap-off" style="width:15px;height:15px"></i></div>
+        <div class="sys-card-body">
+          <div class="sys-label">GPU</div>
+          <div class="sys-val" style="color:var(--muted)">Not available</div>
+        </div>
+      </div>`;
+
+  document.getElementById('main').innerHTML = `
+    <!-- Overview cards -->
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="stat-label">${icon('layers',11)} Pipeline</div>
+        <div class="stat-value sm">${d.pipeline || '—'}</div>
+        <div class="stat-sub">${statusHtml}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">${icon('timer',11)} Total Wall Time</div>
+        <div class="stat-value" style="color:var(--accent)">${fmtTime(d.total_wall_time_s)}</div>
+        <div class="stat-sub">${stages.length} stages</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">${icon('calendar',11)} Started</div>
+        <div class="stat-value sm">${fmtDate(d.started_at)}</div>
+        <div class="stat-sub">Ended ${fmtDate(d.finished_at)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">${icon('file-json',11)} Source</div>
+        <div class="stat-value sm">${p.name}</div>
+        <div class="stat-sub">&nbsp;</div>
+      </div>
+    </div>
+
+    <!-- System -->
+    <div class="section-header"><h2>System</h2><div class="rule"></div></div>
+    <div class="sys-grid">
+      <div class="sys-card">
+        <div class="sys-card-icon"><i data-lucide="code-2" style="width:15px;height:15px"></i></div>
+        <div class="sys-card-body">
+          <div class="sys-label">Python</div>
+          <div class="sys-val">${sys.python || '—'}</div>
+        </div>
+      </div>
+      <div class="sys-card">
+        <div class="sys-card-icon"><i data-lucide="monitor" style="width:15px;height:15px"></i></div>
+        <div class="sys-card-body">
+          <div class="sys-label">OS</div>
+          <div class="sys-val">${sys.os || '—'}</div>
+        </div>
+      </div>
+      <div class="sys-card">
+        <div class="sys-card-icon"><i data-lucide="cpu" style="width:15px;height:15px"></i></div>
+        <div class="sys-card-body">
+          <div class="sys-label">CPU</div>
+          <div class="sys-val">${sys.cpu_name || '—'}</div>
+          <div class="sys-sub">${sys.cpu_count != null ? `${sys.cpu_count} logical cores` : ''}</div>
+        </div>
+      </div>
+      ${gpuRow}
+    </div>
+
+    <!-- Timeline -->
+    <div class="section-header"><h2>Execution Timeline</h2><div class="rule"></div></div>
+    <div class="chart-full">
+      <div class="chart-title">Stage wall-time Gantt</div>
+      <div class="chart-wrap" style="height:${Math.max(90, stages.length * 38 + 50)}px">
+        <canvas id="ch-timeline"></canvas>
+      </div>
+    </div>
+
+    <!-- Performance charts -->
+    <div class="section-header"><h2>Performance</h2><div class="rule"></div></div>
+    <div class="chart-grid">
+      <div class="chart-card">
+        <div class="chart-title">Wall Time vs CPU Time (s)</div>
+        <div class="chart-wrap" style="height:240px"><canvas id="ch-times"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-title">Memory Usage per Stage (MB)</div>
+        <div class="chart-wrap" style="height:240px"><canvas id="ch-memory"></canvas></div>
+      </div>
+      ${gpuSection}
+    </div>
+
+    ${tpSection}
+
+    <!-- Stage detail table -->
+    <div class="section-header"><h2>Stage Details</h2><div class="rule"></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>Stage</th><th>Wall Time</th><th>CPU Time</th>
+            <th>CPU %</th><th>% of Total</th><th>Peak Mem</th><th>Mem &Delta;</th>
+            ${gpu?.available ? '<th>GPU VRAM &Delta;</th>' : ''}
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${timeline.map((s, i) => {
+            const pct   = d.total_wall_time_s ? (s.wall_time_s / d.total_wall_time_s) * 100 : 0;
+            const barPx = Math.round(Math.min(pct, 100) * 0.85);
+            const col   = COLORS[i % COLORS.length].s;
+            const gpuCell = gpu?.available
+              ? `<td class="td-num">${fmtMem(s.gpu_delta_allocated_mb)}</td>` : '';
+            return `
+              <tr>
+                <td class="td-num">${i+1}</td>
+                <td class="td-name">${s.name || `stage_${i}`}</td>
+                <td class="td-hi">${fmtTime(s.wall_time_s)}</td>
+                <td class="td-num">${fmtTime(s.cpu_time_s)}</td>
+                <td class="td-num">${cpuEff(s.wall_time_s, s.cpu_time_s)}</td>
+                <td>
+                  <div class="inbar">
+                    <div class="inbar-fill" style="width:${barPx}px;max-width:80px;background:${col}"></div>
+                    <span class="td-num">${pct.toFixed(1)}%</span>
+                  </div>
+                </td>
+                <td class="td-num">${fmtMem(s.peak_memory_mb)}</td>
+                <td class="td-num">${fmtMem(s.memory_delta_mb)}</td>
+                ${gpuCell}
+                <td>
+                  <span class="chip ${s.status === 'ok' ? 'chip-ok' : 'chip-err'}">
+                    <i data-lucide="${s.status === 'ok' ? 'check' : 'x'}" style="width:10px;height:10px"></i>
+                    ${s.status || '?'}${s.error ? ` &mdash; ${s.error}` : ''}
+                  </span>
+                </td>
+              </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  refreshIcons();
+  setTimeout(() => {
+    drawTimeline(timeline);
+    drawTimes(stages);
+    drawMemory(stages);
+    if (gpu?.available) drawGpu(stages);
+  }, 0);
+}
+
+// ── Charts for single view ────────────────────────────────────
+function drawTimeline(stages) {
+  if (!stages.length) return;
+  const c = cc();
+  mkChart('ch-timeline', {
+    type: 'bar',
+    data: {
+      labels: [''],
+      datasets: stages.map((s, i) => ({
+        label: s.name || `stage_${i}`,
+        data: [[s._start, s._start + (s.wall_time_s || 0)]],
+        backgroundColor: COLORS[i % COLORS.length].a,
+        borderColor:     COLORS[i % COLORS.length].s,
+        borderWidth: 1, borderRadius: 3, borderSkipped: false,
+      }))
+    },
+    options: {
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: c.legend,
+        tooltip: { ...c.tooltip, callbacks: {
+          label: ctx => {
+            const s = stages[ctx.datasetIndex];
+            return ` ${s.name}: ${fmtTime(s.wall_time_s)}  (from ${fmtTime(s._start)})`;
+          }
+        }}
+      },
+      scales: { x: axisX({ title: titleAxis('Seconds') }), y: { display: false } }
+    }
+  });
+}
+
+function drawTimes(stages) {
+  if (!stages.length) return;
+  const c = cc();
+  mkChart('ch-times', {
+    type: 'bar',
+    data: {
+      labels: stages.map(s => s.name || '?'),
+      datasets: [
+        { label: 'Wall Time', data: stages.map(s => s.wall_time_s || 0),
+          backgroundColor: 'rgba(59,130,246,0.72)', borderColor: '#3b82f6', borderWidth: 1, borderRadius: 3 },
+        { label: 'CPU Time',  data: stages.map(s => s.cpu_time_s  || 0),
+          backgroundColor: 'rgba(34,211,160,0.72)', borderColor: '#22d3a0', borderWidth: 1, borderRadius: 3 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: c.legend, tooltip: { ...c.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${fmtTime(ctx.raw)}` } } },
+      scales: { x: axisX(), y: axisY({ title: titleAxis('Seconds') }) }
+    }
+  });
+}
+
+function drawMemory(stages) {
+  if (!stages.length) return;
+  const c = cc();
+  mkChart('ch-memory', {
+    type: 'bar',
+    data: {
+      labels: stages.map(s => s.name || '?'),
+      datasets: [
+        { label: 'Peak Memory', data: stages.map(s => s.peak_memory_mb  || 0),
+          backgroundColor: 'rgba(245,158,11,0.72)', borderColor: '#f59e0b', borderWidth: 1, borderRadius: 3 },
+        { label: 'Mem Delta',   data: stages.map(s => s.memory_delta_mb || 0),
+          backgroundColor: 'rgba(251,113,133,0.55)', borderColor: '#fb7185', borderWidth: 1, borderRadius: 3 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: c.legend, tooltip: { ...c.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${fmtMem(ctx.raw)}` } } },
+      scales: { x: axisX(), y: axisY({ title: titleAxis('MB') }) }
+    }
+  });
+}
+
+function drawGpu(stages) {
+  if (!stages.length) return;
+  const c = cc();
+  mkChart('ch-gpu', {
+    type: 'bar',
+    data: {
+      labels: stages.map(s => s.name || '?'),
+      datasets: [{
+        label: 'VRAM Delta (allocated)',
+        data: stages.map(s => s.gpu_delta_allocated_mb || 0),
+        backgroundColor: 'rgba(167,139,250,0.72)', borderColor: '#a78bfa', borderWidth: 1, borderRadius: 3
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: c.legend, tooltip: { ...c.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${fmtMem(ctx.raw)}` } } },
+      scales: { x: axisX(), y: axisY({ title: titleAxis('MB') }) }
+    }
+  });
+}
+
+// ════════════════════════════════════════════════════════
+//  Comparison view
+// ════════════════════════════════════════════════════════
+function renderCompare(selProfiles) {
+  const stageNames = [];
+  const stageSeen  = new Set();
+  selProfiles.forEach(p => {
+    (p.data.stages || []).forEach(s => {
+      if (!stageSeen.has(s.name)) { stageSeen.add(s.name); stageNames.push(s.name); }
+    });
+  });
+
+  const maps = selProfiles.map(p => {
+    const m = {};
+    (p.data.stages || []).forEach(s => { m[s.name] = s; });
+    return m;
+  });
+
+  // Insights — wall time, works for any number of profiles
+  const insightItems = stageNames.map(name => {
+    const entries = selProfiles
+      .map((p, i) => ({ label: p.label, color: COLORS[i%COLORS.length].s, val: maps[i][name]?.wall_time_s }))
+      .filter(e => e.val != null);
+    if (entries.length < 2) return null;
+    entries.sort((a, b) => a.val - b.val);
+    const fastest = entries[0];
+    const slowest = entries[entries.length - 1];
+    const spread  = ((slowest.val - fastest.val) / (fastest.val || 1)) * 100;
+    return spread >= 5 ? { name, spread, fastest, slowest, entries } : null;
+  }).filter(Boolean).sort((a, b) => b.spread - a.spread).slice(0, 10);
+
+  let insightsHtml = '';
+  if (insightItems.length) {
+    const rows = insightItems.map(ins => {
+      let detail;
+      if (selProfiles.length === 2) {
+        // Simple A → B with direction
+        const v1 = maps[0][ins.name]?.wall_time_s;
+        const v2 = maps[1][ ins.name]?.wall_time_s;
+        const faster = v2 < v1;
+        detail = `<em>${fmtTime(v1)}</em> &rarr; <em>${fmtTime(v2)}</em>
+          in <em style="color:${ins.slowest.color === COLORS[0%COLORS.length].s ? ins.fastest.color : ins.slowest.color}">${selProfiles[1].label}</em>
+          <span class="${faster ? 'delta-pos' : 'delta-neg'}">&nbsp;${faster?'':'+'}${ins.spread.toFixed(1)}% ${faster?'faster':'slower'}</span>`;
+      } else {
+        // n-way: fastest vs slowest
+        detail = `fastest <em style="color:${ins.fastest.color}">${ins.fastest.label}</em> <em>${fmtTime(ins.fastest.val)}</em>
+          &mdash; slowest <em style="color:${ins.slowest.color}">${ins.slowest.label}</em> <em>${fmtTime(ins.slowest.val)}</em>
+          <span class="delta-neg">&nbsp;+${ins.spread.toFixed(1)}% spread</span>`;
+      }
+      return `
+        <div class="insight-row">
+          <span class="insight-icon">
+            <i data-lucide="bar-chart" style="width:14px;height:14px"></i>
+          </span>
+          <span class="insight-text"><strong>${ins.name}</strong> &mdash; ${detail}</span>
+        </div>`;
+    }).join('');
+    insightsHtml = `
+      <div class="section-header"><h2>Key Differences</h2><div class="rule"></div></div>
+      <div class="insights-box">${rows}</div>`;
+  }
+
+  const summaryRows = selProfiles.map((p, i) => {
+    const d  = p.data;
+    const ss = pipelineStatus(d.stages || []);
+    return `
+      <tr>
+        <td>
+          <div style="display:flex;align-items:center;gap:7px">
+            <div style="width:8px;height:8px;border-radius:50%;background:${COLORS[i%COLORS.length].s};flex-shrink:0"></div>
+            <span class="td-name">${p.label}</span>
+          </div>
+        </td>
+        <td class="td-num">${d.pipeline || '—'}</td>
+        <td class="td-hi">${fmtTime(d.total_wall_time_s)}</td>
+        <td class="td-num">${(d.stages||[]).length}</td>
+        <td class="td-num">${fmtDate(d.started_at)}</td>
+        <td><span class="chip ${ss==='ok'?'chip-ok':'chip-err'}">
+          <i data-lucide="${ss==='ok'?'check':'x'}" style="width:10px;height:10px"></i>${ss}
+        </span></td>
+      </tr>`;
+  }).join('');
+
+  function cmpTable(metricFn, fmtFn) {
+    return stageNames.map(name => {
+      const vals = maps.map(m => m[name] ? metricFn(m[name]) : null);
+      const nums  = vals.filter(v => v != null);
+      const minV  = nums.length ? Math.min(...nums) : null;
+      const maxV  = nums.length ? Math.max(...nums) : null;
+      const cells = vals.map(v => {
+        if (v == null) return `<td class="td-num cmp-missing">—</td>`;
+        const isBest  = v === minV && minV !== maxV;
+        const isWorst = v === maxV && minV !== maxV;
+        const cls = isBest ? 'td-hi cmp-best' : isWorst ? 'td-num cmp-worst' : 'td-num';
+        return `<td class="${cls}">${fmtFn(v)}</td>`;
+      }).join('');
+      return `<tr><td class="td-name">${name}</td>${cells}</tr>`;
+    }).join('');
+  }
+
+  const profileHeaders = selProfiles.map((p, i) =>
+    `<th style="color:${COLORS[i%COLORS.length].s}">${p.label}</th>`
+  ).join('');
+
+  const tags = selProfiles.map((p, i) => `
+    <div class="compare-tag">
+      <div class="compare-dot" style="background:${COLORS[i%COLORS.length].s}"></div>
+      <span>${p.label}</span>
+    </div>`).join('');
+
+  document.getElementById('main').innerHTML = `
+    <div class="section-header"><h2>Comparing ${selProfiles.length} Profiles</h2><div class="rule"></div></div>
+    <div class="compare-tags">${tags}</div>
+
+    <div class="section-header"><h2>Run Summary</h2><div class="rule"></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Profile</th><th>Pipeline</th><th>Total Time</th><th>Stages</th><th>Started</th><th>Status</th></tr></thead>
+        <tbody>${summaryRows}</tbody>
+      </table>
+    </div>
+
+    ${insightsHtml}
+
+    <div class="section-header"><h2>Total Wall Time</h2><div class="rule"></div></div>
+    <div class="chart-full">
+      <div class="chart-title">Total wall time per profile</div>
+      <div class="chart-wrap" style="height:180px"><canvas id="ch-cmp-total"></canvas></div>
+    </div>
+
+    <div class="section-header"><h2>Stage Wall Time Comparison</h2><div class="rule"></div></div>
+    <div class="chart-full">
+      <div class="chart-title">Wall time per stage per profile (seconds)</div>
+      <div class="chart-wrap" style="height:300px"><canvas id="ch-cmp-wall"></canvas></div>
+    </div>
+
+    <div class="section-header"><h2>Stage Peak Memory Comparison</h2><div class="rule"></div></div>
+    <div class="chart-full">
+      <div class="chart-title">Peak memory per stage per profile (MB)</div>
+      <div class="chart-wrap" style="height:300px"><canvas id="ch-cmp-mem"></canvas></div>
+    </div>
+
+    <div class="section-header"><h2>CPU Efficiency Comparison</h2><div class="rule"></div></div>
+    <div class="chart-full">
+      <div class="chart-title">CPU utilisation per stage — cpu_time / wall_time &times; 100</div>
+      <div class="chart-wrap" style="height:280px"><canvas id="ch-cmp-cpu"></canvas></div>
+    </div>
+
+    <div class="section-header"><h2>Wall Time Detail</h2><div class="rule"></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Stage</th>${profileHeaders}</tr></thead>
+        <tbody>${cmpTable(s => s.wall_time_s, fmtTime)}</tbody>
+      </table>
+    </div>
+
+    <div class="section-header"><h2>Peak Memory Detail</h2><div class="rule"></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Stage</th>${profileHeaders}</tr></thead>
+        <tbody>${cmpTable(s => s.peak_memory_mb, fmtMem)}</tbody>
+      </table>
+    </div>
+
+    <div class="section-header"><h2>CPU Time Detail</h2><div class="rule"></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Stage</th>${profileHeaders}</tr></thead>
+        <tbody>${cmpTable(s => s.cpu_time_s, fmtTime)}</tbody>
+      </table>
+    </div>
+  `;
+
+  refreshIcons();
+  setTimeout(() => {
+    const c = cc();
+
+    mkChart('ch-cmp-total', {
+      type: 'bar',
+      data: {
+        labels: selProfiles.map(p => p.label),
+        datasets: [{
+          label: 'Total Wall Time',
+          data:  selProfiles.map(p => p.data.total_wall_time_s || 0),
+          backgroundColor: selProfiles.map((_, i) => COLORS[i%COLORS.length].a),
+          borderColor:     selProfiles.map((_, i) => COLORS[i%COLORS.length].s),
+          borderWidth: 1, borderRadius: 4,
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { ...c.tooltip, callbacks: { label: ctx => ` Total: ${fmtTime(ctx.raw)}` } } },
+        scales: { x: axisX(), y: axisY({ title: titleAxis('Seconds') }) }
+      }
+    });
+
+    mkChart('ch-cmp-wall', {
+      type: 'bar',
+      data: {
+        labels: stageNames,
+        datasets: selProfiles.map((p, i) => ({
+          label: p.label,
+          data: stageNames.map(n => maps[i][n]?.wall_time_s || 0),
+          backgroundColor: COLORS[i%COLORS.length].a,
+          borderColor:     COLORS[i%COLORS.length].s,
+          borderWidth: 1, borderRadius: 3,
+        }))
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: c.legend, tooltip: { ...c.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${fmtTime(ctx.raw)}` } } },
+        scales: { x: axisX(), y: axisY({ title: titleAxis('Seconds') }) }
+      }
+    });
+
+    mkChart('ch-cmp-mem', {
+      type: 'bar',
+      data: {
+        labels: stageNames,
+        datasets: selProfiles.map((p, i) => ({
+          label: p.label,
+          data: stageNames.map(n => maps[i][n]?.peak_memory_mb || 0),
+          backgroundColor: COLORS[i%COLORS.length].a,
+          borderColor:     COLORS[i%COLORS.length].s,
+          borderWidth: 1, borderRadius: 3,
+        }))
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: c.legend, tooltip: { ...c.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${fmtMem(ctx.raw)}` } } },
+        scales: { x: axisX(), y: axisY({ title: titleAxis('MB') }) }
+      }
+    });
+
+    mkChart('ch-cmp-cpu', {
+      type: 'bar',
+      data: {
+        labels: stageNames,
+        datasets: selProfiles.map((p, i) => ({
+          label: p.label,
+          data: stageNames.map(n => {
+            const s = maps[i][n];
+            if (!s || !s.wall_time_s) return 0;
+            return +((s.cpu_time_s / s.wall_time_s) * 100).toFixed(1);
+          }),
+          backgroundColor: COLORS[i%COLORS.length].a,
+          borderColor:     COLORS[i%COLORS.length].s,
+          borderWidth: 1, borderRadius: 3,
+        }))
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: c.legend, tooltip: { ...c.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${ctx.raw}%` } } },
+        scales: {
+          x: axisX(),
+          y: axisY({ title: titleAxis('CPU utilisation %'), max: 120,
+            ticks: { ...cc().tick, callback: v => v + '%' } })
+        }
+      }
+    });
+  }, 0);
+}
+
+// ════════════════════════════════════════════════════════
+//  Select all / deselect all
+// ════════════════════════════════════════════════════════
+function toggleSelectAll() {
+  const allChecked = selected.size === profiles.length;
+  if (allChecked) {
+    selected.clear();
+  } else {
+    profiles.forEach((_, i) => selected.add(i));
+  }
+  renderSidebar();
+  renderMain();
+}
+
+// ════════════════════════════════════════════════════════
+//  Toast
+// ════════════════════════════════════════════════════════
+let toastTimer = null;
+function showToast(msg, iconName = 'check-circle') {
+  let el = document.getElementById('toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'toast';
+    el.className = 'toast';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<i data-lucide="${iconName}" style="width:14px;height:14px;color:var(--success)"></i>${msg}`;
+  el.classList.remove('hide');
+  if (window.lucide) lucide.createIcons({ nodes: [el] });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hide'), 2200);
+}
+
+// ════════════════════════════════════════════════════════
+//  Share URL
+// ════════════════════════════════════════════════════════
+function shareUrl() {
+  if (!profiles.length) { showToast('No profiles loaded to share', 'alert-circle'); return; }
+  if (!window.LZString) { showToast('Compression library not loaded', 'alert-circle'); return; }
+
+  const payload = JSON.stringify(profiles.map(p => ({ name: p.name, label: p.label, data: p.data })));
+  const compressed = LZString.compressToEncodedURIComponent(payload);
+  const url = `${location.origin}${location.pathname}#share=${compressed}`;
+
+  navigator.clipboard.writeText(url).then(() => {
+    showToast('Share link copied to clipboard');
+  }).catch(() => {
+    // Fallback: prompt user to copy
+    prompt('Copy this share link:', url);
+  });
+}
+
+function loadFromHash() {
+  const hash = location.hash;
+  if (!hash.startsWith('#share=')) return;
+  if (!window.LZString) {
+    // LZString not loaded yet — retry once scripts settle
+    setTimeout(loadFromHash, 300);
+    return;
+  }
+  try {
+    const compressed = hash.slice('#share='.length);
+    const json = LZString.decompressFromEncodedURIComponent(compressed);
+    if (!json) return;
+    const loaded = JSON.parse(json);
+    loaded.forEach(p => {
+      profiles.push({ name: p.name, label: p.label || shortName(p.name), data: p.data });
+      selected.add(profiles.length - 1);
+    });
+    renderSidebar();
+    renderMain();
+    showToast(`Loaded ${loaded.length} shared profile${loaded.length !== 1 ? 's' : ''}`);
+  } catch {
+    showToast('Could not load shared data', 'alert-circle');
+  }
+}
+
+// ════════════════════════════════════════════════════════
+//  Sync select-all button label
+// ════════════════════════════════════════════════════════
+// Called inside renderSidebar — update button text after render
+function syncSelAllBtn() {
+  const btn = document.getElementById('selAllBtn');
+  if (!btn || !profiles.length) return;
+  const allChecked = selected.size === profiles.length;
+  btn.textContent = allChecked ? 'Deselect all' : 'Select all';
+}
+
+// ════════════════════════════════════════════════════════
+//  Init
+// ════════════════════════════════════════════════════════
+initTheme();
+initDropzone();
+loadFromHash();
+refreshIcons();
+</script>
+</body>
+</html>
