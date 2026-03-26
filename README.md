@@ -2,7 +2,7 @@
 
 A single-file, zero-backend web tool for loading, visualising, and comparing JSON pipeline profile outputs. Open `index.html` directly in a browser — no server or build step required.
 
----
+
 
 ## Features
 
@@ -44,7 +44,7 @@ The sidebar footer contains a toggle button that selects all loaded profiles at 
 ### Dark and light mode
 A toggle button in the top-right header switches between a dark navy theme and a light blue theme. The preference is saved to `localStorage` and restored on next open. Charts re-render with appropriate colours when the theme changes.
 
----
+
 
 ## JSON format
 
@@ -90,19 +90,19 @@ The tool expects JSON files with the following top-level structure. All fields a
 
 Files do not need to share identical stage sets. When comparing, stages are unioned across all selected profiles and missing entries are shown as a dash.
 
----
+
 
 ## Dependencies
 
 All dependencies are loaded from CDN and require an internet connection on first use. No installation or build step is needed.
 
 | Library | Version | Purpose |
-|---|---|---|
+||||
 | Chart.js | 4.4.0 | All charts |
 | Lucide | latest | Icons |
 | lz-string | 1.5.0 | Share link compression |
 
----
+
 
 ## Usage
 
